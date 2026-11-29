@@ -1,0 +1,8 @@
+{
+  "name": "The Magical Ride to the Christmas Market",
+  "description": "An interactive branching Christmas story adapted from Todd E. Jones's StoryVault tale, featuring original Gemini illustrations and multiple winter endings.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
