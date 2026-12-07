@@ -599,6 +599,12 @@ export const STORY_NODES: Record<string, StoryNode> = {
       'Out over the Atlantic, the vast darkness of the ocean stretched below, broken only by the occasional ship’s lights. The rhythmic sound of the reindeer’s flight became almost hypnotic. “Get some rest,” Santa said. “It’s a long flight.”',
     ],
     vignette: 'manhattan',
+    image: {
+      src: '/src/assets/images/nyc_flyover_clean_1796662237397.jpg',
+      alt: 'Gliding below the flight paths beside the glowing red and green Empire State Building with reindeer pulling the sleigh forward',
+      plateNumber: 'Chapter 05',
+      caption: 'Gliding below the flight paths beside the glowing red and green Empire State Building.',
+    },
     referenceKey: 'sleigh_ride',
     visualPrompt: `Sweeping cinematic aerial shot from behind Santa's sleigh gliding low beside the Empire State Building glowing red and green in New York City at night, Times Square dazzling below with holiday billboards and warm lit apartment windows; Todd (from the reference image, wrapped in the wool blanket) finally breaks into an amazed smile beside Santa. ${STYLE_ANCHOR}`,
     sceneCaption: 'Gliding below the flight paths beside the glowing red and green Empire State Building.',
