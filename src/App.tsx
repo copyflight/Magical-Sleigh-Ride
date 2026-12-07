@@ -6,13 +6,18 @@ import { StoryMap } from './components/StoryMap';
 import { KeepsakesGallery } from './components/KeepsakesGallery';
 import { BookmarksView, StoryBookmark } from './components/BookmarksView';
 import { OriginalEssay } from './components/OriginalEssay';
+import { CelebrationConfetti } from './components/CelebrationConfetti';
 import {
   NODE_SOUND_MOOD,
   SOUND_TRACK_URLS,
   SoundMood,
   STORY_NODES,
 } from './data/storyData';
-import { AmbientSoundscapeEngine } from './audio/ambientEngine';
+import {
+  AmbientLayers,
+  AmbientSoundscapeEngine,
+  DEFAULT_AMBIENT_LAYERS,
+} from './audio/ambientEngine';
 import { SoundSourceMode } from './components/AudioControlBar';
 import { exportSelfContainedHtml } from './utils/exportStandaloneHtml';
 
@@ -30,6 +35,12 @@ interface SavedProgress {
   largeText: boolean;
   soundMode: SoundSourceMode;
   soundVolume: number;
+  soundLayers: AmbientLayers;
+  shareCount: number;
+  familyModeEnabled: boolean;
+  familyReaders: string[];
+  familyTurnIndex: number;
+  familyTurnLog: Array<{ nodeId: string; readerName: string }>;
 }
 
 const DEFAULT_PROGRESS: SavedProgress = {
@@ -44,6 +55,12 @@ const DEFAULT_PROGRESS: SavedProgress = {
   largeText: false,
   soundMode: 'ambient',
   soundVolume: 0.45,
+  soundLayers: { ...DEFAULT_AMBIENT_LAYERS },
+  shareCount: 0,
+  familyModeEnabled: false,
+  familyReaders: ['Reader 1', 'Reader 2'],
+  familyTurnIndex: 0,
+  familyTurnLog: [],
 };
 
 function loadProgress(): SavedProgress {
@@ -77,6 +94,40 @@ function loadProgress(): SavedProgress {
         typeof parsed.soundVolume === 'number' && parsed.soundVolume >= 0 && parsed.soundVolume <= 1
           ? parsed.soundVolume
           : 0.45,
+      soundLayers: {
+        wind: parsed.soundLayers?.wind !== undefined ? Boolean(parsed.soundLayers.wind) : true,
+        crowds: parsed.soundLayers?.crowds !== undefined ? Boolean(parsed.soundLayers.crowds) : true,
+        sleighBells:
+          parsed.soundLayers?.sleighBells !== undefined
+            ? Boolean(parsed.soundLayers.sleighBells)
+            : true,
+        chimes: parsed.soundLayers?.chimes !== undefined ? Boolean(parsed.soundLayers.chimes) : true,
+      },
+      shareCount:
+        typeof parsed.shareCount === 'number' && parsed.shareCount >= 0
+          ? Math.floor(parsed.shareCount)
+          : 0,
+      familyModeEnabled: Boolean(parsed.familyModeEnabled),
+      familyReaders:
+        Array.isArray(parsed.familyReaders) && parsed.familyReaders.length >= 2
+          ? parsed.familyReaders
+              .slice(0, 6)
+              .map((r, i) => (typeof r === 'string' && r.trim() ? r.trim() : `Reader ${i + 1}`))
+          : DEFAULT_PROGRESS.familyReaders,
+      familyTurnIndex:
+        typeof parsed.familyTurnIndex === 'number' && parsed.familyTurnIndex >= 0
+          ? Math.floor(parsed.familyTurnIndex)
+          : 0,
+      familyTurnLog: Array.isArray(parsed.familyTurnLog)
+        ? parsed.familyTurnLog.filter(
+            (entry): entry is { nodeId: string; readerName: string } =>
+              Boolean(
+                entry &&
+                  typeof entry.nodeId === 'string' &&
+                  typeof entry.readerName === 'string'
+              )
+          )
+        : [],
     };
   } catch {
     return DEFAULT_PROGRESS;
@@ -122,6 +173,7 @@ export default function App() {
   const [showCover, setShowCover] = useState<boolean>(() => !initialUrlNode);
   const [focusMode, setFocusMode] = useState<boolean>(false);
   const [exportProgress, setExportProgress] = useState<string | null>(null);
+  const [celebrationBurst, setCelebrationBurst] = useState<number>(0);
 
   const [soundEnabled, setSoundEnabled] = useState<boolean>(false);
   const ambientEngineRef = useRef<AmbientSoundscapeEngine | null>(null);
@@ -160,18 +212,59 @@ export default function App() {
     };
   }, []);
 
+  const currentNode = STORY_NODES[progress.currentNodeId] ?? STORY_NODES.mall_collision;
+
   useEffect(() => {
-    if (!focusMode) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+
+      if (document.querySelector('[role="dialog"], [role="menu"]')) {
+        return;
+      }
+
+      if (e.key === 'Escape' && focusMode) {
         setFocusMode(false);
+        return;
+      }
+
+      if (activeView !== 'story' || showCover || e.repeat) return;
+
+      if (e.key === 'ArrowLeft') {
+        if (currentNode.choices.length >= 2) {
+          e.preventDefault();
+          visitNode(currentNode.choices[0].nextNodeId, true);
+        } else if (progress.history.length > 1) {
+          e.preventDefault();
+          handleStepBack();
+        }
+      } else if (e.key === 'ArrowRight') {
+        if (currentNode.choices.length >= 2) {
+          e.preventDefault();
+          visitNode(currentNode.choices[1].nextNodeId, true);
+        } else if (currentNode.choices.length === 1) {
+          e.preventDefault();
+          visitNode(currentNode.choices[0].nextNodeId, true);
+        }
+      } else if (e.key === 'Backspace' && progress.history.length > 1) {
+        e.preventDefault();
+        handleStepBack();
       }
     };
+
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [focusMode]);
-
-  const currentNode = STORY_NODES[progress.currentNodeId] ?? STORY_NODES.mall_collision;
+  }, [focusMode, activeView, showCover, currentNode, progress.history.length]);
   const activeMood: SoundMood = showCover
     ? 'cozy_mall'
     : NODE_SOUND_MOOD[currentNode.id] ?? 'cozy_mall';
@@ -182,6 +275,7 @@ export default function App() {
     }
     const engine = ambientEngineRef.current;
     engine.setVolume(progress.soundVolume);
+    engine.setLayers(progress.soundLayers);
     engine.setMood(activeMood);
 
     const audioEl = scoreAudioRef.current;
@@ -214,7 +308,13 @@ export default function App() {
       audioEl?.pause();
       engine.setDucked(false);
     }
-  }, [soundEnabled, progress.soundMode, progress.soundVolume, activeMood]);
+  }, [
+    soundEnabled,
+    progress.soundMode,
+    progress.soundVolume,
+    progress.soundLayers,
+    activeMood,
+  ]);
 
   const handleToggleSound = () => {
     if (!ambientEngineRef.current) {
@@ -222,6 +322,7 @@ export default function App() {
     }
     if (!soundEnabled) {
       ambientEngineRef.current.setVolume(progress.soundVolume);
+      ambientEngineRef.current.setLayers(progress.soundLayers);
       ambientEngineRef.current.setMood(activeMood);
       ambientEngineRef.current.start();
       setSoundEnabled(true);
@@ -261,6 +362,22 @@ export default function App() {
     const target = STORY_NODES[nodeId];
     if (!target) return;
 
+    const isEndingCelebration = Boolean(
+      target.isEnding && (pushToHistory || !progress.unlockedEndings.includes(nodeId))
+    );
+    const isNewKeepsake = Boolean(
+      target.keepsakeId && !progress.collectedKeepsakes.includes(target.keepsakeId)
+    );
+    const isFirstFlight =
+      nodeId === 'takeoff_philadelphia' && !progress.visitedNodes.includes('takeoff_philadelphia');
+    const isFinalNodeForCartographer =
+      !progress.visitedNodes.includes(nodeId) &&
+      progress.visitedNodes.length + 1 >= Object.keys(STORY_NODES).length;
+
+    if (isEndingCelebration || isNewKeepsake || isFirstFlight || isFinalNodeForCartographer) {
+      setCelebrationBurst((c) => c + 1);
+    }
+
     setProgress((prev) => {
       const nextVisited = prev.visitedNodes.includes(nodeId)
         ? prev.visitedNodes
@@ -277,6 +394,21 @@ export default function App() {
           : prev.collectedKeepsakes;
 
       const nextHistory = pushToHistory ? [...prev.history, nodeId] : [nodeId];
+      const safeReaders =
+        prev.familyReaders.length >= 2 ? prev.familyReaders : DEFAULT_PROGRESS.familyReaders;
+      const activeReader = safeReaders[prev.familyTurnIndex % safeReaders.length];
+
+      const nextTurnLog = pushToHistory
+        ? prev.familyModeEnabled
+          ? [...prev.familyTurnLog, { nodeId, readerName: activeReader }]
+          : prev.familyTurnLog
+        : [];
+      const nextTurnIndex =
+        pushToHistory && prev.familyModeEnabled
+          ? (prev.familyTurnIndex + 1) % safeReaders.length
+          : pushToHistory
+          ? prev.familyTurnIndex
+          : 0;
 
       return {
         ...prev,
@@ -285,6 +417,8 @@ export default function App() {
         visitedNodes: nextVisited,
         unlockedEndings: nextEndings,
         collectedKeepsakes: nextKeepsakes,
+        familyTurnLog: nextTurnLog,
+        familyTurnIndex: nextTurnIndex,
       };
     });
 
@@ -299,6 +433,8 @@ export default function App() {
       visitedNodes: prev.visitedNodes.includes('mall_collision')
         ? prev.visitedNodes
         : [...prev.visitedNodes, 'mall_collision'],
+      familyTurnIndex: 0,
+      familyTurnLog: [],
     }));
     setShowCover(false);
     setActiveView('story');
@@ -315,10 +451,16 @@ export default function App() {
     setProgress((prev) => {
       if (prev.history.length <= 1) return prev;
       const nextHistory = prev.history.slice(0, -1);
+      const safeReaders =
+        prev.familyReaders.length >= 2 ? prev.familyReaders : DEFAULT_PROGRESS.familyReaders;
       return {
         ...prev,
         currentNodeId: nextHistory[nextHistory.length - 1],
         history: nextHistory,
+        familyTurnLog: prev.familyTurnLog.slice(0, Math.max(0, nextHistory.length - 1)),
+        familyTurnIndex: prev.familyModeEnabled
+          ? (prev.familyTurnIndex - 1 + safeReaders.length) % safeReaders.length
+          : prev.familyTurnIndex,
       };
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -328,10 +470,14 @@ export default function App() {
     setProgress((prev) => {
       if (index < 0 || index >= prev.history.length) return prev;
       const sliced = prev.history.slice(0, index + 1);
+      const safeReaders =
+        prev.familyReaders.length >= 2 ? prev.familyReaders : DEFAULT_PROGRESS.familyReaders;
       return {
         ...prev,
         currentNodeId: sliced[sliced.length - 1],
         history: sliced,
+        familyTurnLog: prev.familyTurnLog.slice(0, index),
+        familyTurnIndex: index % safeReaders.length,
       };
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -412,6 +558,10 @@ export default function App() {
       largeText: prev.largeText,
       soundMode: prev.soundMode,
       soundVolume: prev.soundVolume,
+      soundLayers: prev.soundLayers,
+      shareCount: prev.shareCount,
+      familyModeEnabled: prev.familyModeEnabled,
+      familyReaders: prev.familyReaders,
     }));
     setFocusMode(false);
     setShowCover(true);
@@ -425,6 +575,7 @@ export default function App() {
     <div className="min-h-screen flex flex-col bg-[#FBF9F5] dark:bg-[#0E141B] text-stone-900 dark:text-stone-100">
       <audio ref={scoreAudioRef} loop preload="none" />
       <SnowCanvas enabled={progress.snowEnabled && !isPureFocus} isDark={progress.isDark} />
+      <CelebrationConfetti burstKey={celebrationBurst} />
 
       {!isPureFocus && (
         <Header
@@ -466,6 +617,12 @@ export default function App() {
             soundMode={progress.soundMode}
             activeMood={activeMood}
             soundVolume={progress.soundVolume}
+            soundLayers={progress.soundLayers}
+            shareCount={progress.shareCount}
+            familyModeEnabled={progress.familyModeEnabled}
+            familyReaders={progress.familyReaders}
+            familyTurnIndex={progress.familyTurnIndex}
+            familyTurnLog={progress.familyTurnLog}
             exportProgress={exportProgress}
             onStartStory={handleStartFresh}
             onContinueStory={handleContinue}
@@ -496,7 +653,40 @@ export default function App() {
             onChangeSoundVolume={(vol) =>
               setProgress((prev) => ({ ...prev, soundVolume: vol }))
             }
+            onToggleSoundLayer={(layer) =>
+              setProgress((prev) => ({
+                ...prev,
+                soundLayers: {
+                  ...prev.soundLayers,
+                  [layer]: !prev.soundLayers[layer],
+                },
+              }))
+            }
+            onResetSoundLayers={() =>
+              setProgress((prev) => ({
+                ...prev,
+                soundLayers: { ...DEFAULT_AMBIENT_LAYERS },
+              }))
+            }
             onExportHtml={() => void handleExportHtml()}
+            onRecordShare={() =>
+              setProgress((prev) => ({ ...prev, shareCount: prev.shareCount + 1 }))
+            }
+            onSaveFamilyTurns={(enabled, readers) =>
+              setProgress((prev) => ({
+                ...prev,
+                familyModeEnabled: enabled,
+                familyReaders: readers,
+                familyTurnIndex: prev.familyTurnIndex % Math.max(1, readers.length),
+              }))
+            }
+            onSkipFamilyTurn={() =>
+              setProgress((prev) => ({
+                ...prev,
+                familyTurnIndex:
+                  (prev.familyTurnIndex + 1) % Math.max(1, prev.familyReaders.length),
+              }))
+            }
             onNavigateView={(view) => {
               setFocusMode(false);
               setActiveView(view);
@@ -510,6 +700,7 @@ export default function App() {
             currentNodeId={progress.currentNodeId}
             visitedNodes={progress.visitedNodes}
             unlockedEndings={progress.unlockedEndings}
+            collectedKeepsakes={progress.collectedKeepsakes}
             onJumpToNode={handleJumpFromMapOrKeepsake}
           />
         )}

@@ -1058,3 +1058,58 @@ export const ORIGINAL_ESSAY_SECTIONS = [
     },
   },
 ];
+
+export interface StorySectionConfig {
+  id: string;
+  stageTitle: string;
+  subtitle: string;
+  nodeIds: string[];
+}
+
+export const STORY_SECTIONS: StorySectionConfig[] = [
+  {
+    id: 'conway_mall',
+    stageTitle: '01. Conway Mall',
+    subtitle: 'Saturday afternoon encounter & the pocket watch',
+    nodeIds: ['mall_collision', 'santa_secret', 'arkansas_snow_branch'],
+  },
+  {
+    id: 'cadron_creek',
+    stageTitle: '02. Cadron Creek',
+    subtitle: 'Thursday preparations & midnight at the bridge',
+    nodeIds: ['nuremberg_offer', 'cadron_bridge_prepared', 'cadron_bridge', 'reindeer_chat'],
+  },
+  {
+    id: 'across_sky',
+    stageTitle: '03. Across the Sky',
+    subtitle: 'Thirty thousand feet over Philadelphia & Manhattan',
+    nodeIds: ['takeoff_philadelphia', 'blanket_rescue', 'nyc_flyover', 'atlantic_talk'],
+  },
+  {
+    id: 'nuremberg',
+    stageTitle: '04. Nuremberg',
+    subtitle: 'Bavarian dawn, Bratwurst, carols & the violin angel',
+    nodeIds: [
+      'nuremberg_arrival',
+      'market_feast',
+      'market_music',
+      'schoner_brunnen',
+      'angel_stall',
+      'santa_appearance_branch',
+      'flight_home',
+    ],
+  },
+  {
+    id: 'five_endings',
+    stageTitle: '05. Five Endings',
+    subtitle: 'Five ways the December morning closes',
+    nodeIds: [
+      'ending_ordinary',
+      'ending_brother_gift',
+      'ending_witness',
+      'ending_canon',
+      'ending_keeper',
+    ],
+  },
+];
+

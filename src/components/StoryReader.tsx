@@ -1,21 +1,25 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
   Bookmark,
   Check,
+  ChevronRight,
   Compass,
   Download,
   Link2,
+  Mail,
   Minimize2,
   Moon,
   Pause,
   Play,
   RotateCcw,
+  SlidersHorizontal,
   Snowflake,
   Sun,
   Type,
+  Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -25,12 +29,34 @@ import {
   KEEPSAKES,
   SoundMood,
   STORY_NODES,
+  STORY_SECTIONS,
   StoryNode,
 } from '../data/storyData';
+import { AmbientLayers } from '../audio/ambientEngine';
 import { SceneIllustration } from './SceneIllustration';
 import { AudioControlBar, SoundSourceMode } from './AudioControlBar';
 import { AppView } from './Header';
 import { ShareMenu } from './ShareMenu';
+import { PostcardModal } from './PostcardModal';
+import { FamilyTurnsModal } from './FamilyTurnsModal';
+
+const PAGE_TURN_VARIANTS = {
+  enter: (dir: number) => ({
+    opacity: 0,
+    rotateY: dir > 0 ? 14 : -14,
+    x: dir > 0 ? 28 : -28,
+  }),
+  center: {
+    opacity: 1,
+    rotateY: 0,
+    x: 0,
+  },
+  exit: (dir: number) => ({
+    opacity: 0,
+    rotateY: dir > 0 ? -16 : 16,
+    x: dir > 0 ? -28 : 28,
+  }),
+};
 
 interface StoryReaderProps {
   showCover: boolean;
@@ -49,6 +75,12 @@ interface StoryReaderProps {
   soundMode: SoundSourceMode;
   activeMood: SoundMood;
   soundVolume: number;
+  soundLayers: AmbientLayers;
+  shareCount: number;
+  familyModeEnabled: boolean;
+  familyReaders: string[];
+  familyTurnIndex: number;
+  familyTurnLog: Array<{ nodeId: string; readerName: string }>;
   exportProgress: string | null;
   onStartStory: () => void;
   onContinueStory: () => void;
@@ -65,7 +97,12 @@ interface StoryReaderProps {
   onToggleSound: () => void;
   onChangeSoundMode: (mode: SoundSourceMode) => void;
   onChangeSoundVolume: (vol: number) => void;
+  onToggleSoundLayer: (layer: keyof AmbientLayers) => void;
+  onResetSoundLayers: () => void;
   onExportHtml: () => void;
+  onRecordShare: () => void;
+  onSaveFamilyTurns: (enabled: boolean, readers: string[]) => void;
+  onSkipFamilyTurn: () => void;
   onNavigateView: (view: AppView) => void;
 }
 
@@ -86,6 +123,12 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
   soundMode,
   activeMood,
   soundVolume,
+  soundLayers,
+  shareCount,
+  familyModeEnabled,
+  familyReaders,
+  familyTurnIndex,
+  familyTurnLog,
   exportProgress,
   onStartStory,
   onContinueStory,
@@ -102,21 +145,53 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
   onToggleSound,
   onChangeSoundMode,
   onChangeSoundVolume,
+  onToggleSoundLayer,
+  onResetSoundLayers,
   onExportHtml,
+  onRecordShare,
+  onSaveFamilyTurns,
+  onSkipFamilyTurn,
   onNavigateView,
 }) => {
   const [copiedLink, setCopiedLink] = useState(false);
   const [isReading, setIsReading] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
+  const [soundPanelOpen, setSoundPanelOpen] = useState(false);
+  const [postcardOpen, setPostcardOpen] = useState(false);
+  const [familyModalOpen, setFamilyModalOpen] = useState(false);
+  const breadcrumbListRef = useRef<HTMLOListElement | null>(null);
+  const prevHistoryLenRef = useRef<number>(history.length);
+
+  const turnDirection: 1 | -1 = history.length < prevHistoryLenRef.current ? -1 : 1;
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
+  const safeReaders =
+    familyReaders.length >= 2 ? familyReaders : ['Reader 1', 'Reader 2'];
+  const activeReader = safeReaders[familyTurnIndex % safeReaders.length];
+  const nextReader = safeReaders[(familyTurnIndex + 1) % safeReaders.length];
+
+  useEffect(() => {
+    prevHistoryLenRef.current = history.length;
+  }, [history.length, currentNode.id]);
 
   useEffect(() => {
     setCopiedLink(false);
+    setPostcardOpen(false);
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
     setIsReading(false);
     setIsPaused(false);
   }, [currentNode.id, showCover]);
+
+  useEffect(() => {
+    const el = breadcrumbListRef.current;
+    if (el) {
+      el.scrollLeft = el.scrollWidth;
+    }
+  }, [history.length, currentNode.id]);
 
   const copySceneLink = async (text: string) => {
     try {
@@ -133,6 +208,7 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
         document.body.removeChild(ta);
       }
       setCopiedLink(true);
+      onRecordShare();
       window.setTimeout(() => setCopiedLink(false), 2200);
     } catch {
       // Ignore clipboard failures
@@ -200,6 +276,21 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
 
           <button
             type="button"
+            onClick={() => setSoundPanelOpen((o) => !o)}
+            aria-expanded={soundPanelOpen}
+            title="Configure individual ambient sound layers"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              soundPanelOpen
+                ? 'border-red-800/40 dark:border-red-500/40 bg-red-50/70 dark:bg-red-950/30 text-red-900 dark:text-red-300'
+                : 'border-stone-200 dark:border-slate-700 bg-white/70 dark:bg-slate-800/70 text-stone-700 dark:text-stone-200 hover:border-stone-400 dark:hover:border-slate-500'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Sound Mix</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onToggleTextSize}
             aria-pressed={largeText}
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-stone-200 dark:border-slate-700 bg-white/70 dark:bg-slate-800/70 text-stone-700 dark:text-stone-200 hover:border-stone-400 dark:hover:border-slate-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -243,6 +334,21 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
 
           <button
             type="button"
+            onClick={() => setFamilyModalOpen(true)}
+            aria-pressed={familyModeEnabled}
+            title="Set up Family Turns to take turns choosing paths together"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              familyModeEnabled
+                ? 'border-red-800/40 dark:border-red-500/40 bg-red-50/70 dark:bg-red-950/30 text-red-900 dark:text-red-300'
+                : 'border-stone-200 dark:border-slate-700 bg-white/70 dark:bg-slate-800/70 text-stone-700 dark:text-stone-200 hover:border-stone-400 dark:hover:border-slate-500'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{familyModeEnabled ? `Turn: ${activeReader}` : 'Family Turns'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onToggleFocusMode}
             aria-pressed={focusMode}
             title="Hide UI chrome and images for pure-text reading"
@@ -269,6 +375,12 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
           soundMode={soundMode}
           activeMood={activeMood}
           volume={soundVolume}
+          layers={soundLayers}
+          settingsOpen={soundPanelOpen}
+          onToggleSound={onToggleSound}
+          onToggleSettings={() => setSoundPanelOpen((o) => !o)}
+          onToggleLayer={onToggleSoundLayer}
+          onResetLayers={onResetSoundLayers}
           onChangeMode={onChangeSoundMode}
           onChangeVolume={onChangeSoundVolume}
         />
@@ -362,7 +474,26 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
                     variant="secondary"
                     placement="bottom"
                     align="left"
+                    shareCount={shareCount}
+                    onShare={onRecordShare}
                   />
+
+                  <button
+                    type="button"
+                    onClick={() => setFamilyModalOpen(true)}
+                    className={`inline-flex items-center gap-2 px-4 py-3 rounded-lg border text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      familyModeEnabled
+                        ? 'border-red-800/40 dark:border-red-500/40 bg-red-50/70 dark:bg-red-950/30 text-red-900 dark:text-red-300'
+                        : 'border-stone-300 dark:border-slate-700 hover:border-stone-500 text-stone-700 dark:text-stone-200'
+                    }`}
+                  >
+                    <Users className="w-4 h-4" aria-hidden="true" />
+                    <span>
+                      {familyModeEnabled
+                        ? `Family Turns (${safeReaders.length} Readers)`
+                        : 'Family Turns'}
+                    </span>
+                  </button>
                 </div>
 
                 <div className="mt-5 flex flex-wrap items-center gap-6 text-xs text-stone-500 dark:text-stone-400 tabular-nums">
@@ -451,6 +582,15 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
             </div>
           </div>
         </section>
+
+        {familyModalOpen && (
+          <FamilyTurnsModal
+            enabled={familyModeEnabled}
+            readers={safeReaders}
+            onSave={onSaveFamilyTurns}
+            onClose={() => setFamilyModalOpen(false)}
+          />
+        )}
       </div>
     );
   }
@@ -547,6 +687,12 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
             soundMode={soundMode}
             activeMood={activeMood}
             volume={soundVolume}
+            layers={soundLayers}
+            settingsOpen={soundPanelOpen}
+            onToggleSound={onToggleSound}
+            onToggleSettings={() => setSoundPanelOpen((o) => !o)}
+            onToggleLayer={onToggleSoundLayer}
+            onResetLayers={onResetSoundLayers}
             onChangeMode={onChangeSoundMode}
             onChangeVolume={onChangeSoundVolume}
           />
@@ -601,14 +747,69 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
               : 'grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start'
           }
         >
-          <article className={focusMode ? 'max-w-2xl mx-auto' : 'lg:col-span-8 max-w-2xl'}>
-            <AnimatePresence mode="wait">
+          <article
+            className={`${
+              focusMode ? 'max-w-2xl mx-auto' : 'lg:col-span-8 max-w-2xl'
+            } [perspective:1400px]`}
+          >
+            {!focusMode && history.length > 0 && (
+              <nav
+                aria-label="Story path breadcrumbs"
+                className="mb-5 pb-3 border-b border-stone-200/70 dark:border-slate-800/80"
+              >
+                <ol
+                  ref={breadcrumbListRef}
+                  className="flex items-center gap-1.5 overflow-x-auto text-xs text-stone-500 dark:text-stone-400"
+                >
+                  {history.map((nodeId, idx) => {
+                    const node = STORY_NODES[nodeId];
+                    if (!node) return null;
+                    const isCurrent = idx === history.length - 1;
+                    return (
+                      <li
+                        key={`${nodeId}-${idx}`}
+                        className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                      >
+                        {idx > 0 && (
+                          <ChevronRight
+                            className="w-3.5 h-3.5 text-stone-300 dark:text-slate-600 shrink-0"
+                            aria-hidden="true"
+                          />
+                        )}
+                        {isCurrent ? (
+                          <span
+                            aria-current="step"
+                            className="font-medium text-red-800 dark:text-red-400"
+                          >
+                            {node.title}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onJumpToHistoryIndex(idx)}
+                            title={`Jump back to ${node.chapterNumber}: ${node.title}`}
+                            className="text-stone-600 dark:text-stone-300 hover:text-red-800 dark:hover:text-red-400 hover:underline underline-offset-4 transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-red-800 rounded px-0.5"
+                          >
+                            {node.title}
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ol>
+              </nav>
+            )}
+
+            <AnimatePresence mode="wait" custom={turnDirection}>
               <motion.div
                 key={currentNode.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                custom={turnDirection}
+                variants={prefersReducedMotion ? undefined : PAGE_TURN_VARIANTS}
+                initial={prefersReducedMotion ? { opacity: 0 } : 'enter'}
+                animate={prefersReducedMotion ? { opacity: 1 } : 'center'}
+                exit={prefersReducedMotion ? { opacity: 0 } : 'exit'}
+                transition={{ duration: prefersReducedMotion ? 0.05 : 0.28, ease: [0.16, 1, 0.3, 1] }}
+                className="origin-left"
               >
                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium tracking-wide uppercase text-stone-500 dark:text-stone-400">
                   <span className="text-red-800 dark:text-red-400">{currentNode.chapterNumber}</span>
@@ -758,13 +959,68 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
                     aria-label="Story choices"
                     className="mt-10 pt-8 border-t border-stone-200 dark:border-slate-800"
                   >
-                    <h2 className="text-xs font-semibold uppercase tracking-widest text-stone-500 dark:text-stone-400 mb-4">
-                      Choose What Todd Does Next
-                    </h2>
+                    {familyModeEnabled && (
+                      <div className="mb-5 p-4 rounded-xl border border-red-800/25 dark:border-red-500/30 bg-red-50/50 dark:bg-red-950/20 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 text-sm">
+                          <Users
+                            className="w-4 h-4 text-red-800 dark:text-red-400 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <div>
+                            <span className="font-semibold text-stone-900 dark:text-stone-100">
+                              {activeReader}&rsquo;s Turn
+                            </span>
+                            <span aria-hidden="true" className="mx-2 text-stone-300 dark:text-slate-700">
+                              ·
+                            </span>
+                            <span className="text-xs text-stone-600 dark:text-stone-300">
+                              Next up: {nextReader}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-3 text-xs">
+                          <button
+                            type="button"
+                            onClick={onSkipFamilyTurn}
+                            className="font-medium text-stone-600 dark:text-stone-300 hover:text-red-800 dark:hover:text-red-400 hover:underline cursor-pointer"
+                          >
+                            Skip Turn
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFamilyModalOpen(true)}
+                            className="font-medium text-red-800 dark:text-red-400 hover:underline cursor-pointer"
+                          >
+                            Edit Readers
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-4 mb-4">
+                      <h2 className="text-xs font-semibold uppercase tracking-widest text-stone-500 dark:text-stone-400">
+                        Choose What Todd Does Next
+                      </h2>
+                      <span className="hidden sm:inline text-[11px] text-stone-400 dark:text-stone-500">
+                        {currentNode.choices.length >= 2
+                          ? 'Use ← / → keys to choose'
+                          : 'Press → to continue'}
+                      </span>
+                    </div>
 
                     <div className="space-y-3.5">
                       {currentNode.choices.map((choice, idx) => {
                         const alreadyVisited = visitedNodes.includes(choice.nextNodeId);
+                        const shortcutKey =
+                          currentNode.choices.length >= 2
+                            ? idx === 0
+                              ? '←'
+                              : idx === 1
+                              ? '→'
+                              : null
+                            : idx === 0
+                            ? '→'
+                            : null;
                         return (
                           <button
                             key={choice.id}
@@ -776,6 +1032,16 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
                               <div>
                                 <div className="flex flex-wrap items-center gap-2 text-xs text-stone-400 dark:text-stone-500 tabular-nums">
                                   <span>Option {String.fromCharCode(65 + idx)}</span>
+                                  {shortcutKey && (
+                                    <>
+                                      <span aria-hidden="true" className="hidden sm:inline">
+                                        ·
+                                      </span>
+                                      <kbd className="hidden sm:inline font-sans text-[11px] text-stone-400 dark:text-stone-500">
+                                        Press {shortcutKey}
+                                      </kbd>
+                                    </>
+                                  )}
                                   {alreadyVisited && (
                                     <>
                                       <span aria-hidden="true">·</span>
@@ -821,6 +1087,19 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
                         {currentNode.endingSummary}
                       </p>
 
+                      {(familyModeEnabled || familyTurnLog.length > 0) && (
+                        <p className="mt-3 text-xs text-stone-500 dark:text-stone-400">
+                          Read together by{' '}
+                          <strong className="font-medium text-stone-800 dark:text-stone-200">
+                            {(familyTurnLog.length > 0
+                              ? Array.from(new Set(familyTurnLog.map((t) => t.readerName)))
+                              : safeReaders
+                            ).join(', ')}
+                          </strong>
+                          {familyTurnLog.length > 0 && ` · ${familyTurnLog.length} shared turns`}
+                        </p>
+                      )}
+
                       <div className="mt-6 flex flex-wrap items-center gap-3">
                         <button
                           type="button"
@@ -829,6 +1108,15 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
                         >
                           <RotateCcw className="w-4 h-4" aria-hidden="true" />
                           <span>Play Again for Another Ending</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setPostcardOpen(true)}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-red-800/40 dark:border-red-500/40 bg-red-50/70 dark:bg-red-950/30 text-red-900 dark:text-red-300 text-sm font-medium hover:border-red-800 dark:hover:border-red-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <Mail className="w-4 h-4" aria-hidden="true" />
+                          <span>Keepsake Postcard</span>
                         </button>
 
                         <button
@@ -843,6 +1131,64 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
                     </div>
                   </section>
                 )}
+
+                {/* Book Page-Turn Navigation Strip */}
+                <nav
+                  aria-label="Page navigation"
+                  className="mt-8 pt-5 border-t border-stone-200/80 dark:border-slate-800/80 flex items-center justify-between gap-4 text-xs"
+                >
+                  {history.length > 1 ? (
+                    <button
+                      type="button"
+                      onClick={onStepBack}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-stone-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/60 text-stone-700 dark:text-stone-200 hover:border-stone-400 dark:hover:border-slate-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Previous Page</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onShowCover}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-stone-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/60 text-stone-700 dark:text-stone-200 hover:border-stone-400 dark:hover:border-slate-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Cover Page</span>
+                    </button>
+                  )}
+
+                  <span className="text-stone-500 dark:text-stone-400 tabular-nums text-center">
+                    Page {history.length}
+                    <span aria-hidden="true" className="hidden sm:inline mx-1.5 text-stone-300 dark:text-slate-700">
+                      ·
+                    </span>
+                    <span className="hidden sm:inline">{currentNode.chapterNumber}</span>
+                  </span>
+
+                  {!currentNode.isEnding && currentNode.choices.length === 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => onChoose(currentNode.choices[0].nextNodeId)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-red-800 hover:bg-red-900 dark:bg-red-700 dark:hover:bg-red-600 text-stone-50 font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <span>Turn Page</span>
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  ) : !currentNode.isEnding ? (
+                    <span className="text-stone-400 dark:text-stone-500 text-right">
+                      Choose Option A or B
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onRestart}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-stone-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/60 text-stone-700 dark:text-stone-200 hover:border-stone-400 dark:hover:border-slate-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>First Page</span>
+                    </button>
+                  )}
+                </nav>
               </motion.div>
             </AnimatePresence>
           </article>
@@ -859,24 +1205,32 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
                   const node = STORY_NODES[nodeId];
                   if (!node) return null;
                   const isCurrent = idx === history.length - 1;
+                  const turnCredit = idx > 0 ? familyTurnLog[idx - 1]?.readerName : undefined;
                   return (
                     <li key={`${nodeId}-${idx}`} className="flex items-baseline gap-2.5">
                       <span className="text-xs font-mono text-stone-400 dark:text-stone-500 tabular-nums shrink-0">
                         {String(idx + 1).padStart(2, '0')}.
                       </span>
-                      {isCurrent ? (
-                        <span className="font-medium text-red-800 dark:text-red-400">
-                          {node.title}
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => onJumpToHistoryIndex(idx)}
-                          className="text-left text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white hover:underline transition-colors cursor-pointer"
-                        >
-                          {node.title}
-                        </button>
-                      )}
+                      <div className="min-w-0">
+                        {isCurrent ? (
+                          <span className="font-medium text-red-800 dark:text-red-400">
+                            {node.title}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onJumpToHistoryIndex(idx)}
+                            className="text-left text-stone-600 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white hover:underline transition-colors cursor-pointer"
+                          >
+                            {node.title}
+                          </button>
+                        )}
+                        {turnCredit && (
+                          <p className="text-[11px] text-stone-400 dark:text-stone-500">
+                            Chosen by {turnCredit}
+                          </p>
+                        )}
+                      </div>
                     </li>
                   );
                 })}
@@ -904,6 +1258,31 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
                   <dt className="text-stone-600 dark:text-stone-300">Scenes Explored</dt>
                   <dd className="font-semibold text-stone-900 dark:text-stone-100">
                     {visitedNodes.length} / {Object.keys(STORY_NODES).length}
+                  </dd>
+                </div>
+                <div className="py-2.5 flex items-center justify-between">
+                  <dt className="text-stone-600 dark:text-stone-300">Sections Completed</dt>
+                  <dd className="font-semibold text-stone-900 dark:text-stone-100">
+                    {
+                      STORY_SECTIONS.filter((sec) =>
+                        sec.nodeIds.every((id) => visitedNodes.includes(id))
+                      ).length
+                    }{' '}
+                    / {STORY_SECTIONS.length}
+                  </dd>
+                </div>
+                <div className="py-2.5 flex items-center justify-between">
+                  <dt className="text-stone-600 dark:text-stone-300">Words Read</dt>
+                  <dd className="font-semibold text-stone-900 dark:text-stone-100">
+                    {visitedNodes
+                      .reduce((sum, id) => {
+                        const n = STORY_NODES[id];
+                        if (!n) return sum;
+                        return (
+                          sum + n.paragraphs.reduce((pSum, p) => pSum + p.split(/\s+/).length, 0)
+                        );
+                      }, 0)
+                      .toLocaleString()}
                   </dd>
                 </div>
                 <div className="py-2.5 flex items-center justify-between">
@@ -998,6 +1377,8 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
                     variant="primary"
                     placement="top"
                     align="right"
+                    shareCount={shareCount}
+                    onShare={onRecordShare}
                   />
                 </>
               );
@@ -1006,6 +1387,34 @@ export const StoryReader: React.FC<StoryReaderProps> = ({
         </footer>
         )}
       </div>
+
+      {postcardOpen && currentNode.isEnding && (
+        <PostcardModal
+          endingNode={currentNode}
+          history={history}
+          collectedKeepsakes={collectedKeepsakes}
+          unlockedEndings={unlockedEndings}
+          initialDark={isDark}
+          familyReaders={
+            familyModeEnabled || familyTurnLog.length > 0
+              ? familyTurnLog.length > 0
+                ? Array.from(new Set(familyTurnLog.map((t) => t.readerName)))
+                : safeReaders
+              : undefined
+          }
+          onClose={() => setPostcardOpen(false)}
+          onShareRecorded={onRecordShare}
+        />
+      )}
+
+      {familyModalOpen && (
+        <FamilyTurnsModal
+          enabled={familyModeEnabled}
+          readers={safeReaders}
+          onSave={onSaveFamilyTurns}
+          onClose={() => setFamilyModalOpen(false)}
+        />
+      )}
     </div>
   );
 };

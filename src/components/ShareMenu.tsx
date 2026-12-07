@@ -18,6 +18,8 @@ interface ShareMenuProps {
   variant?: 'primary' | 'secondary';
   placement?: 'top' | 'bottom';
   align?: 'left' | 'right';
+  shareCount?: number;
+  onShare?: () => void;
 }
 
 export const ShareMenu: React.FC<ShareMenuProps> = ({
@@ -28,6 +30,8 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
   variant = 'primary',
   placement = 'top',
   align = 'right',
+  shareCount,
+  onShare,
 }) => {
   const [open, setOpen] = useState(false);
   const [copiedType, setCopiedType] = useState<'link' | 'summary' | null>(null);
@@ -73,10 +77,16 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
         document.body.removeChild(ta);
       }
       setCopiedType(type);
+      onShare?.();
       window.setTimeout(() => setCopiedType(null), 2200);
     } catch {
       // Ignore clipboard failures
     }
+  };
+
+  const handlePlatformClick = () => {
+    onShare?.();
+    setOpen(false);
   };
 
   const fullText = `${message} ${url}`.trim();
@@ -119,10 +129,27 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-haspopup="menu"
+        aria-label={
+          typeof shareCount === 'number'
+            ? `${buttonLabel} (${shareCount} shared from this device)`
+            : buttonLabel
+        }
         className={buttonClasses}
       >
         <Share2 className={variant === 'primary' ? 'w-3.5 h-3.5' : 'w-4 h-4'} aria-hidden="true" />
         <span>{buttonLabel}</span>
+        {typeof shareCount === 'number' && (
+          <span
+            title="Your shares from this device"
+            className={`px-1.5 py-0.5 rounded text-[11px] font-semibold leading-none tabular-nums ${
+              variant === 'primary'
+                ? 'bg-white/20 text-white'
+                : 'bg-stone-200/80 dark:bg-slate-700/80 text-stone-800 dark:text-stone-100'
+            }`}
+          >
+            {shareCount}
+          </span>
+        )}
         <ChevronDown
           className={`w-3.5 h-3.5 transition-transform ${open ? 'rotate-180' : ''}`}
           aria-hidden="true"
@@ -135,9 +162,16 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
           aria-label="Share options"
           className={`absolute ${positionClasses} w-72 sm:w-80 rounded-xl border border-stone-200 dark:border-slate-700 bg-white dark:bg-[#141C25] shadow-xl p-3 z-40 text-xs`}
         >
-          <p className="px-2 py-1 font-medium text-stone-900 dark:text-stone-100">
-            Share This Story
-          </p>
+          <div className="px-2 py-1 flex items-center justify-between gap-2">
+            <p className="font-medium text-stone-900 dark:text-stone-100">
+              Share This Story
+            </p>
+            {typeof shareCount === 'number' && (
+              <span className="text-[11px] text-stone-500 dark:text-stone-400 tabular-nums">
+                {shareCount} {shareCount === 1 ? 'share' : 'shares'}
+              </span>
+            )}
+          </div>
           <p className="px-2 pb-2.5 text-[11px] text-stone-500 dark:text-stone-400 leading-relaxed line-clamp-3">
             {message}
           </p>
@@ -151,7 +185,7 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
               <a
                 href={emailHref}
                 role="menuitem"
-                onClick={() => setOpen(false)}
+                onClick={handlePlatformClick}
                 className="flex items-center justify-between px-2.5 py-2 rounded-lg text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <span className="inline-flex items-center gap-2">
@@ -166,7 +200,7 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 role="menuitem"
-                onClick={() => setOpen(false)}
+                onClick={handlePlatformClick}
                 className="flex items-center justify-between px-2.5 py-2 rounded-lg text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <span className="inline-flex items-center gap-2">
@@ -184,7 +218,7 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 role="menuitem"
-                onClick={() => setOpen(false)}
+                onClick={handlePlatformClick}
                 className="flex items-center justify-between px-2.5 py-2 rounded-lg text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <span className="inline-flex items-center gap-2">
@@ -207,7 +241,7 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 role="menuitem"
-                onClick={() => setOpen(false)}
+                onClick={handlePlatformClick}
                 className="flex items-center justify-between px-2.5 py-2 rounded-lg text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <span>X (Twitter)</span>
@@ -219,7 +253,7 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 role="menuitem"
-                onClick={() => setOpen(false)}
+                onClick={handlePlatformClick}
                 className="flex items-center justify-between px-2.5 py-2 rounded-lg text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <span>Facebook</span>
@@ -231,7 +265,7 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 role="menuitem"
-                onClick={() => setOpen(false)}
+                onClick={handlePlatformClick}
                 className="flex items-center justify-between px-2.5 py-2 rounded-lg text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <span>LinkedIn</span>
@@ -243,7 +277,7 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 role="menuitem"
-                onClick={() => setOpen(false)}
+                onClick={handlePlatformClick}
                 className="flex items-center justify-between px-2.5 py-2 rounded-lg text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <span>Threads</span>
@@ -255,7 +289,7 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 role="menuitem"
-                onClick={() => setOpen(false)}
+                onClick={handlePlatformClick}
                 className="flex items-center justify-between px-2.5 py-2 rounded-lg text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <span>Bluesky</span>
@@ -267,7 +301,7 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 role="menuitem"
-                onClick={() => setOpen(false)}
+                onClick={handlePlatformClick}
                 className="flex items-center justify-between px-2.5 py-2 rounded-lg text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors"
               >
                 <span>Reddit</span>
@@ -318,6 +352,10 @@ export const ShareMenu: React.FC<ShareMenuProps> = ({
                       title,
                       text: message,
                       url,
+                    })
+                    .then(() => {
+                      onShare?.();
+                      setOpen(false);
                     })
                     .catch(() => {
                       // User cancelled share sheet
